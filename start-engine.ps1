@@ -44,8 +44,21 @@ function Test-Postgres {
 }
 
 function Test-Worker {
+  # The api and the worker both run "node --watch ... src/main.ts", so matching
+  # the command line alone always finds the api and never starts the worker.
+  # Walk up each src/main.ts process's parent chain looking for "dev:worker".
   $procs = Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction SilentlyContinue
-  [bool]($procs | Where-Object { $_.CommandLine -like '*src/main.ts*' })
+  $byId = @{}
+  foreach ($p in $procs) { $byId[$p.ProcessId] = $p }
+  foreach ($p in $procs) {
+    if ($p.CommandLine -notlike '*src/main.ts*') { continue }
+    $cur = $p; $depth = 0
+    while ($cur -and $depth -lt 6) {
+      if ($cur.CommandLine -like '*dev:worker*') { return $true }
+      $cur = $byId[$cur.ParentProcessId]; $depth++
+    }
+  }
+  return $false
 }
 
 $results = @()

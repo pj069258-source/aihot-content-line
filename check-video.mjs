@@ -36,7 +36,7 @@ const only = baseArg ? new Set(baseArg.split(",").map((s) => s.trim())) : null;
 
 const videoDir = path.join(config.outDir, "video");
 const voiceDir = path.join(config.outDir, "voice");
-const THRESHOLD = 0.005; // 相對基線多出 0.5% 白像素 = 有文字
+const THRESHOLD = 0.003; // 相對基線多出 0.3% 白像素 = 有文字（兩行短句實測 0.37%，冇字幕 0.00%）
 /**
  * 直式片嘅底部安全線（像素）。YouTube Shorts 喺手機播放時底部約 420px 被平台 UI 覆蓋；
  * 呢度用 340 做關卡門檻（比 420 寬鬆），因為字幕帶量度本身有 ±25px 內距，
@@ -121,7 +121,13 @@ function findBandFromDiff(range, rowMin, h) {
   return { top: Math.max(0, top - pad), bottom: Math.min(h, bottom + pad), peakRange: peakV };
 }
 
-/** 在指定行範圍內量「相對基線多出嘅白像素比例」。 */
+/**
+ * 在指定行範圍內量「相對基線多出嘅白像素比例」。
+ * 量整個帶（唔好只量動態範圍峰值行）：三行字幕嘅峰值行係上面／下面
+ * 嗰兩行，兩行短字幕只佔中間行，收窄後會量到 0.00% —— 實測誤判。
+ * 兩行短句喺 220 行帶入面會被稀釋到約 0.37%，真係冇字幕係 0.00%，
+ * 所以門檻用 0.3%（見 THRESHOLD），唔係 0.5%。
+ */
 function excessInBand(profile, baseline, band) {
   let sum = 0;
   let n = 0;

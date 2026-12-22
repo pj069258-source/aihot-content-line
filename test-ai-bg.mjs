@@ -44,7 +44,8 @@ const probe = (file) => {
   return Number((r.stdout || "0").trim()) || 0;
 };
 
-// 揀一條真實嘅稿（唔改動佢，只複製）
+// 揀一條真實嘅稿（唔改動佢，只複製）：要有分鏡計劃先有得拼。
+// 唔可以只揀字母序最新 —— 品牌模式嘅新稿冇 plan.json，自檢會假失敗。
 const voiceSrc = path.join(here, "out", "voice");
 const base = (process.argv[2] || "")
   .trim() ||
@@ -52,7 +53,8 @@ const base = (process.argv[2] || "")
     .filter((f) => f.endsWith(".srt"))
     .map((f) => f.replace(/\.srt$/, ""))
     .sort()
-    .pop();
+    .reverse()
+    .find((b) => existsSync(path.join(here, "out", "ai", b, "plan.json")));
 if (!base) {
   console.error("out/voice 內冇 .srt，先跑 stage2-voice.mjs。");
   process.exit(1);

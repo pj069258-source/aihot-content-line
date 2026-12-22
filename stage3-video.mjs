@@ -17,7 +17,7 @@ import { spawnSync } from "node:child_process";
 import { config } from "./config.mjs";
 import { srtToAss } from "./lib/srt-to-ass.mjs";
 import { wrapCjk, wrapBalanced, wrapWidthFor, blockHeight, FONT_LINE_FACTOR } from "./lib/text.mjs";
-import { LOUDNESS, measureLoudness, loudnormFilter, peakTrimDb } from "./lib/audio.mjs";
+import { LOUDNESS, measureLoudness, loudnormFilter, loudnormDynamicFilter, peakTrimDb } from "./lib/audio.mjs";
 
 function arg(name, fallback) {
   const i = process.argv.indexOf(`--${name}`);
@@ -447,26 +447,53 @@ for (const base of bases) {
    * 為何要迭代：重編本身又會再令峰值升少少，單次 trim 未必收斂（實測有一條差 0.1 dB）。
    * 重編時 `-c:v copy` 直接複製視訊，唔會再損視訊。
    */
-  let peakFixPasses = 0;
-  for (let attempt = 0; attempt < 8; attempt++) {
-    const trim = peakTrimDb(out);
-    if (process.env.PEAK_DEBUG) console.log(`   [debug] attempt ${attempt}：trim=${trim.toFixed(2)} dB`);
-    if (trim > -0.05) break;
-    // 第一次行大步啲：每次重編都係一次有損 AAC 世代，收斂快啲就少一代。
-    const step = attempt === 0 ? trim * 1.8 : trim;
-    const tmpOut = path.join(tmpDir, `${base}-peakfix${attempt}.mp4`);
-    const fx = spawnSync(
+  const fixPeaks = () => {
+    let passes = 0;
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const trim = peakTrimDb(out);
+      if (process.env.PEAK_DEBUG) console.log(`   [debug] attempt ${attempt}：trim=${trim.toFixed(2)} dB`);
+      if (trim > -0.05) break;
+      // 第一次行大步啲：每次重編都係一次有損 AAC 世代，收斂快啲就少一代。
+      const step = attempt === 0 ? trim * 1.8 : trim;
+      const tmpOut = path.join(tmpDir, `${base}-peakfix${attempt}.mp4`);
+      const fx = spawnSync(
+        config.ffmpeg,
+        ["-hide_banner", "-loglevel", "error", "-y", "-i", out, "-c:v", "copy", "-af", `volume=${step.toFixed(2)}dB`,
+          "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-movflags", "+faststart", tmpOut],
+        { encoding: "utf8", maxBuffer: 32 * 1024 * 1024 },
+      );
+      if (fx.status !== 0 || !existsSync(tmpOut)) {
+        console.log(`   ⚠ ${base}：峰值修正第 ${attempt + 1} 次失敗（真峰值仍可能超標）`);
+        break;
+      }
+      renameSync(tmpOut, out);
+      passes += 1;
+    }
+    return passes;
+  };
+  let peakFixPasses = fixPeaks();
+
+  /**
+   * 響度救援：linear loudnorm 在輸入 TP 過低時會守不住 -14（實測 -15.8），
+   * 峰值修正只會令響度更低。未達標就用 dynamic loudnorm 重做音頻，再守一次峰值。
+   */
+  const mid = measureLoudness(out);
+  if (mid.integrated !== null && Math.abs(mid.integrated - LOUDNESS.I) > 1.5) {
+    const dyn = loudnormDynamicFilter(out);
+    const tmpOut = path.join(tmpDir, `${base}-loudrescue.mp4`);
+    const rx = dyn && spawnSync(
       config.ffmpeg,
-      ["-hide_banner", "-loglevel", "error", "-y", "-i", out, "-c:v", "copy", "-af", `volume=${step.toFixed(2)}dB`,
+      ["-hide_banner", "-loglevel", "error", "-y", "-i", out, "-c:v", "copy", "-af", dyn,
         "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-movflags", "+faststart", tmpOut],
       { encoding: "utf8", maxBuffer: 32 * 1024 * 1024 },
     );
-    if (fx.status !== 0 || !existsSync(tmpOut)) {
-      console.log(`   ⚠ ${base}：峰值修正第 ${attempt + 1} 次失敗（真峰值仍可能超標）`);
-      break;
+    if (rx && rx.status === 0 && existsSync(tmpOut)) {
+      renameSync(tmpOut, out);
+      peakFixPasses += fixPeaks();
+      console.log(`   ↻ ${base}：linear 響度未達標（${mid.integrated} LUFS），已用 dynamic loudnorm 救援`);
+    } else {
+      console.log(`   ⚠ ${base}：響度救援失敗，維持 ${mid.integrated} LUFS`);
     }
-    renameSync(tmpOut, out);
-    peakFixPasses += 1;
   }
 
 
