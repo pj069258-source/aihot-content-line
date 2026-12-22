@@ -1,0 +1,25 @@
+# Secrets — never commit
+.env
+.env.*
+!.env.example
+
+# Generated output (videos, cards, publish packages, review page)
+out/
+logs/
+*.log
+**/.tmp/
+
+# Generated media and third-party fonts
+# assets/fonts holds Microsoft JhengHei (msjh.ttc) — proprietary, do not publish.
+# assets/presenter holds generated clips/check sheets; keep only the frozen
+# presenter portrait and its metadata, which are needed to reproduce a run.
+assets/*
+!assets/presenter/
+assets/presenter/*
+!assets/presenter/presenter.png
+!assets/presenter/presenter.json
+
+# Node / OS noise
+node_modules/
+.DS_Store
+Thumbs.db
