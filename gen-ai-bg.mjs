@@ -18,7 +18,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "no
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { config } from "./config.mjs";
-import { comfyStats, download, filesOf, freeVram, queueState, submit, waitFor } from "./lib/comfy.mjs";
+import { comfyStats, ensureHeadroom, download, filesOf, freeVram, queueState, submit, waitFor } from "./lib/comfy.mjs";
 import {
   SHOT_ACTUAL_SECONDS,
   SHOT_FRAMES,
@@ -147,6 +147,11 @@ if (!assembleOnly && needGenerate.length) {
     console.log(`\n▶ ${shot.n}/${shotList.length}（第 ${shot.segIndex} 段之 ${shot.inSeg}）${eta}`);
     console.log(`   提示詞：${shot.prompt}`);
     try {
+      // 每條片段前查顯存／內存，唔夠就先卸載模型（連續生成會攬住記憶體）。
+      const st = await ensureHeadroom({ minVramGb: 10, minRamGb: 6 });
+      if (st.vramFreeGb < 10 || st.ramFreeGb < 6) {
+        throw new Error(`記憶體不足：VRAM 空 ${st.vramFreeGb} GB、內存空 ${st.ramFreeGb} GB（卸載後仍未達標），中止以免 OOM`);
+      }
       const seed = Math.abs(Math.round(Math.sin(shot.n * 12.9898 + base.length) * 1e9)) % 2147483647;
       const wf = shotWorkflow({
         prompt: composeShotPrompt(shot.prompt),

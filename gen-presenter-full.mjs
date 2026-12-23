@@ -23,7 +23,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, s
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { config } from "./config.mjs";
-import { comfyStats, download, filesOf, submit, uploadFile, waitFor } from "./lib/comfy.mjs";
+import { comfyStats, ensureHeadroom, download, filesOf, submit, uploadFile, waitFor } from "./lib/comfy.mjs";
 import { validateChunk, frameStats } from "./lib/presenter-check.mjs";
 
 function arg(name, fallback) {
@@ -436,8 +436,13 @@ for (let i = 0; i < n; i++) {
     const anchorFrames = [0, ...pauseFrames.slice(0, Math.max(0, wantExtra))];
     const t0 = Date.now();
     try {
-      const st = await comfyStats();
-      if (i === 0 && attempt === 1) console.log(`   ComfyUI 在線，可用 VRAM ${st.vramFreeGb} GB`);
+      // 每次嘗試前先查顯存／內存，唔夠就先卸載模型——連續生成多段後
+      // PyTorch 會攬住記憶體，實測第 7 段因此 CUDA OOM。
+      const st = await ensureHeadroom({ minVramGb: 10, minRamGb: 6 });
+      if (st.vramFreeGb < 10 || st.ramFreeGb < 6) {
+        throw new Error(`記憶體不足：VRAM 空 ${st.vramFreeGb} GB、內存空 ${st.ramFreeGb} GB（卸載後仍未達標），中止本次嘗試以免 OOM`);
+      }
+      if (i === 0 && attempt === 1) console.log(`   ComfyUI 在線，可用 VRAM ${st.vramFreeGb} GB、內存 ${st.ramFreeGb} GB`);
       if (attempt > 1) console.log(`   ↻ 第 ${attempt} 次嘗試（seed ${seed}、錨點 ${anchorFrames.length} 點，全部喺停頓位）`);
       const imgName = await uploadFile(readFileSync(srcImage), `pres-${nn}.png`);
       const audName = await uploadFile(readFileSync(segAudio), `pres-${nn}.mp3`);
